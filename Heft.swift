@@ -1,6 +1,3 @@
-// Heft: przytrzymaj klawisz (domyślnie ⌘) i w dowolnym miejscu okna przeciągnij:
-//   lewym przyciskiem myszy, żeby je przesunąć,
-//   prawym, żeby zmienić rozmiar (od najbliższego rogu lub krawędzi).
 import AppKit
 import ApplicationServices
 
@@ -11,13 +8,12 @@ final class Dragger {
 
     private var tap: CFMachPort?
     private var window: AXUIElement? // window has been clicked
-    private var downEvent: CGEvent? // wstrzymane kliknięcie
     private var downEvent: CGEvent? // click holded
 
     private var mouseStart = CGPoint.zero
     private var frameStart = CGRect.zero
     private var moved = false // left button: moving arount 
-    private var resizing = false // left button: changing size
+    private var resizing = false // right button: changing size
     private var edgeX: CGFloat = 0 // -1 = left edge, 1 = right, 0 no changes
     private var edgeY: CGFloat = 0 // -1 upper edge, 1 lower, 0 no changes
     private var lastJob: Job?
@@ -257,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Zakończ", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
         statusItem.button?.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: "Heft")
         selectKey(UserDefaults.standard.integer(forKey: "key"))

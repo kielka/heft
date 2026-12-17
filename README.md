@@ -43,10 +43,17 @@ Each build gets a new ad-hoc signature, so the script resets the Accessibility p
 ## Uninstalling
 
 ```bash
+chmod +x remove.sh
+./remove.sh
+```
+
+or if you want to be fancy
+
+```bash
 pkill -x Heft
+tccutil reset Accessibility pl.local.Heft
 rm -rf /Applications/Heft.app
-tccutil reset Accessibility pl.local.metadrag
-defaults delete pl.local.metadrag
+defaults delete pl.local.Heft 2>/dev/null || true
 ```
 
 If you never changed the key, the last command may report that there is nothing to delete. That's fine.

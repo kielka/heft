@@ -1,22 +1,19 @@
-// Rysuje ikonę MetaDrag (biały pikselowy kursor na czarnym tle) i zapisuje ją jako zestaw .iconset.
-// Użycie: xcrun swift Icon.swift sciezka/AppIcon.iconset
 import AppKit
 
 let background = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
 let foreground = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
 
-// Siatka ma 16×16 pól, kursor zaczyna się w polu (5, 3), licząc od lewego górnego rogu.
 let cursor = [
-    "X......",
-    "XX.....",
-    "XXX....",
-    "XXXX...",
-    "XXXXX..",
-    "XXXXXX.",
-    "XXXXXXX",
-    "XXXXX..",
-    "XX.XX..",
-    "X...XX.",
+    ".......",
+    ".X.....",
+    ".XX....",
+    ".XXX...",
+    ".XXXX..",
+    ".XXXXX.",
+    ".XXXXXX",
+    ".XXXX..",
+    ".X.XX..",
+    "....XX.",
 ]
 
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -27,13 +24,13 @@ func save(_ size: Int, _ name: String) throws {
                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     let unit = CGFloat(size) / 16
 
-    // Tło
+    // background
     let body = CGRect(x: 1.5 * unit, y: 1.5 * unit, width: 13 * unit, height: 13 * unit)
     ctx.addPath(CGPath(roundedRect: body, cornerWidth: 2.925 * unit, cornerHeight: 2.925 * unit, transform: nil))
     ctx.setFillColor(background)
     ctx.fillPath()
 
-    // Kursor
+    // cursor 
     ctx.setFillColor(foreground)
     for (y, row) in cursor.enumerated() {
         for (x, char) in row.enumerated() where char == "X" {

@@ -22,7 +22,7 @@ xcrun swift Icon.swift "$TMP/AppIcon.iconset"
 iconutil -c icns "$TMP/AppIcon.iconset" -o "$NEW/Contents/Resources/AppIcon.icns"
 
 cat > "$NEW/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?
+<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -42,9 +42,9 @@ EOF
 codesign --force --sign - "$NEW"
 
 pkill -x Heft 2>/dev/null || true
+tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
 rm -rf "$APP"
 mv "$NEW" "$APP"
-tccutil reset Accessibility "$ID" >/dev/null 2>&1 || true
 
 open "$APP"
-echo "System Settings > Privacy & Security > Accessibility"
+echo "Enable Heft in System Settings > Privacy & Security > Accessibility"
