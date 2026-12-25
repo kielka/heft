@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(keyItem)
         menu.addItem(.separator())
         pauseItem.target = self
+        pauseItem.toolTip = "Turns Heft off until you resume it"
         menu.addItem(pauseItem)
         menu.addItem(settingsItem())
         menu.addItem(.separator())

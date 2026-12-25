@@ -5,7 +5,6 @@ import ServiceManagement
 final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let keyPopup = NSPopUpButton()
     private let hoverPopup = NSPopUpButton()
-    private let hoverHint = NSTextField(labelWithString: "Hold the keys and move the cursor, add ⇧ to resize")
     private let moveBox = NSButton(checkboxWithTitle: "Move windows with left drag", target: nil, action: nil)
     private let resizeBox = NSButton(checkboxWithTitle: "Resize windows with right drag", target: nil, action: nil)
     private let loginBox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
@@ -32,20 +31,52 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
             control.action = action
         }
 
-        let icon = withHint(iconBox, iconHint)
-        let hover = withHint(hoverPopup, hoverHint)
+        let key = withInfo(keyPopup, """
+            Hold this key and drag anywhere inside a window.
 
-        let access = NSStackView(views: [accessLabel, accessButton])
+            If it gets in the way of shortcuts in other apps, pick a combination like ⌥⌘.
+            """)
+        let move = withInfo(moveBox, """
+            Hold the modifier key, press the left button anywhere in a window and drag. The window comes to the front.
+
+            Press Esc while dragging to put it back.
+            """)
+        let resize = withInfo(resizeBox, """
+            Hold the modifier key, press the right button (two fingers on a trackpad) and drag. The corner or edge closest to the cursor moves.
+
+            Press Esc while dragging to undo.
+            """)
+        let hover = withInfo(hoverPopup, """
+            Hold these keys and just move the cursor, the window under it follows. Add ⇧ to resize. Great on a trackpad.
+
+            Let go of the keys to stop, or press Esc to put the window back. Any other key also stops it, so your shortcuts keep working.
+            """)
+        let icon = NSStackView(views: [withInfo(iconBox, """
+            The icon gives you quick access to Pause and Settings.
+
+            Heft works the same without it. To see this window again, open Heft from Applications or Spotlight.
+            """), iconHint])
+        icon.orientation = .vertical
+        icon.alignment = .leading
+        icon.spacing = 4
+        iconHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        iconHint.textColor = .secondaryLabelColor
+        let login = withInfo(loginBox, "Heft starts by itself when you log in to your Mac.")
+        let access = NSStackView(views: [accessLabel, accessButton, InfoButton("""
+            macOS asks for your permission before an app can move windows of other apps. Without it Heft can't do anything.
+
+            Nothing is collected or sent anywhere.
+            """)])
         var rows: [[NSView]] = [
-            [NSTextField(labelWithString: "Modifier key:"), keyPopup],
-            [NSTextField(labelWithString: "Mouse:"), moveBox],
-            [NSGridCell.emptyContentView, resizeBox],
+            [NSTextField(labelWithString: "Modifier key:"), key],
+            [NSTextField(labelWithString: "Mouse:"), move],
+            [NSGridCell.emptyContentView, resize],
             [NSTextField(labelWithString: "Without clicking:"), hover],
             [NSTextField(labelWithString: "Ignored apps:"), appList()],
         ]
         let listRow = rows.count - 1
         rows.append([NSTextField(labelWithString: "Menu bar:"), icon])
-        if #available(macOS 13, *) { rows.append([NSTextField(labelWithString: "Startup:"), loginBox]) }
+        if #available(macOS 13, *) { rows.append([NSTextField(labelWithString: "Startup:"), login]) }
         rows.append([NSTextField(labelWithString: "Accessibility:"), access])
 
         let grid = NSGridView(views: rows)
@@ -78,14 +109,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
         return window
     }()
 
-    private func withHint(_ control: NSView, _ hint: NSTextField) -> NSView {
-        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        hint.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [control, hint])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 4
-        return stack
+    private func withInfo(_ control: NSView, _ text: String) -> NSStackView {
+        NSStackView(views: [control, InfoButton(text)])
     }
 
     private func appList() -> NSView {
@@ -106,7 +131,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
         addButton.addItem(withTitle: "Add")
         addButton.menu?.delegate = self
 
-        let list = NSStackView(views: [scroll, NSStackView(views: [addButton, removeButton])])
+        let list = NSStackView(views: [scroll, NSStackView(views: [addButton, removeButton, InfoButton("""
+            Heft does nothing in windows of these apps.
+
+            Useful for games, or design apps that have their own use for ⌘ + drag.
+            """)])])
         list.orientation = .vertical
         list.alignment = .leading
         return list
