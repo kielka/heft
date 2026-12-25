@@ -9,7 +9,7 @@ final class Dragger {
     var resizeEnabled = true
     var ignoredApps: Set<String> = [] // bundle ids
     var paused = false { didSet { hoverSettingsChanged() } } // not saved, Heft always starts active
-    var dragged: (_ resized: Bool) -> Void = { _ in } // called after every finished drag
+    var dragged: (_ resized: Bool, _ withoutClicking: Bool) -> Void = { _, _ in } // called after every finished drag
     var hoverKey: CGEventFlags? { didSet { hoverSettingsChanged() } } // moving without clicking, nil = off
 
     private var tap: CFMachPort?
@@ -289,7 +289,7 @@ final class Dragger {
         if hover == .holding {
             if didResize, let job = lastJob { schedule(job) }
             window = nil
-            if !cancelled { dragged(didResize) }
+            if !cancelled { dragged(didResize, true) }
         }
         hover = next
     }
@@ -380,7 +380,7 @@ final class Dragger {
             if moved {
                 // changing size with delay: so we even up window at the end 
                 if resizing, let job = lastJob { schedule(job) }
-                if !cancelled { dragged(resizing) }
+                if !cancelled { dragged(resizing, false) }
                 return false
             }
             if cancelled { return false }

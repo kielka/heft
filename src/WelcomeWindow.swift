@@ -39,7 +39,7 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    private let access = Step(1), move = Step(2), resize = Step(3), extras = Step(4)
+    private let access = Step(1), move = Step(2), resize = Step(3), hover = Step(4), extras = Step(5)
     private let accessButton = NSButton(title: "Open System Settings…", target: nil, action: nil)
     private let loginBox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
     private let hoverPopup = NSPopUpButton()
@@ -77,15 +77,15 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         access.info.stringValue = "macOS asks for your permission first. Turn on Heft in Accessibility, nothing is collected or sent anywhere."
         move.title.stringValue = "Move this window"
         resize.title.stringValue = "Now resize it"
+        hover.title.stringValue = "On a MacBook? Try it without clicking"
+        hover.info.stringValue = "Pick the keys, hold them and just move the cursor. Scroll with two fingers to change the size. Feels great on a trackpad!"
         extras.title.stringValue = "Make it yours"
         extras.info.stringValue = "You can change all of this later in the settings."
         var options: [NSView] = []
         if #available(macOS 13, *) { options.append(loginBox) }
-        options.append(NSStackView(views: [NSTextField(labelWithString: "Move without clicking:"), hoverPopup, InfoButton("""
-            Hold these keys and just move the cursor, the window under it follows. Scroll up, down or sideways to change its size. Great on a trackpad.
-            """)]))
+        let keys = NSStackView(views: [NSTextField(labelWithString: "Keys to hold:"), hoverPopup])
 
-        let steps = NSStackView(views: [header, access.row([accessButton]), move.row(), resize.row(), extras.row(options)])
+        let steps = NSStackView(views: [header, access.row([accessButton]), move.row(), resize.row(), hover.row([keys]), extras.row(options)])
         steps.orientation = .vertical
         steps.alignment = .leading
         steps.spacing = 22
@@ -125,6 +125,7 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         isOpen = true
         move.done = false
         resize.done = false
+        hover.done = false
         bringToFront()
     }
 
@@ -141,8 +142,9 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
     }
 
     // user moved or resized something with Heft
-    func dragged(resized: Bool) {
-        if resized { resize.done = true } else { move.done = true }
+    func dragged(resized: Bool, withoutClicking: Bool) {
+        let step = withoutClicking ? hover : (resized ? resize : move)
+        step.done = true
     }
 
     func refresh() {

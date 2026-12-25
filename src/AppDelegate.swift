@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
         settingsWindow.showWelcome = { [weak self] in self?.welcomeWindow.show() }
         welcomeWindow.closed = { Settings.shared.welcomed = true }
-        Dragger.shared.dragged = { [weak self] in self?.welcomeWindow.dragged(resized: $0) }
+        Dragger.shared.dragged = { [weak self] in self?.welcomeWindow.dragged(resized: $0, withoutClicking: $1) }
 
         // system request for accessability priveleages
         // the welcome window asks for it by itself

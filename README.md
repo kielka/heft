@@ -13,7 +13,16 @@ Press **Esc** while dragging to put the window back.
 
 Grab the window anywhere, you don't have to aim for the title bar or edges.
 
-You can also move windows **without clicking**. Turn it on in the settings, then hold the keys (for example ⌃⌥) and just move the cursor. Scroll up and down to change the height, left and right to change the width, or add ⇧ to resize from the nearest corner. Great on a trackpad.
+## On a trackpad
+
+Works great on a MacBook, you don't even have to click. Turn on **Without clicking** in the settings, then hold the keys (for example ⌥⌘) and:
+
+- **move the cursor** to move the window
+- **scroll** up and down to change the height, left and right to change the width
+
+![Moving and resizing windows without clicking](assets/demo-trackpad.gif)
+
+You can also add ⇧ and move the cursor to resize from the nearest corner.
 
 ## Install
 
