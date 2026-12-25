@@ -1,6 +1,8 @@
 # Heft
 
-Coming from KDE, I kept missing one feature on macOS: Meta + mouse. So I made it.
+Coming from KDE, I kept missing one feature on macOS: Meta + mouse. So here it is
+
+![Moving and resizing windows with Heft](demo.gif)
 
 - **⌘ + left drag** moves a window and brings it to the front
 - **⌘ + right drag** resizes it
@@ -17,11 +19,15 @@ cd heft
 bash install.sh
 ```
 
-Then allow Heft in **System Settings > Privacy & Security > Accessibility**. You have to do this again after every reinstall.
+Then allow Heft in **System Settings > Privacy & Security > Accessibility**. You only do this once, updates keep the permission.
+
+To update, run `git pull` and `bash install.sh` again.
 
 ## Settings
 
 Click the window icon in the menu bar and pick **Settings…** There you can change the key, turn off moving or resizing, pick apps Heft should ignore, and make Heft start at login (macOS 13+).
+
+**Pause** in the same menu turns Heft off until you resume it.
 
 ## Uninstall
 

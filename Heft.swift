@@ -9,6 +9,7 @@ final class Dragger {
     var moveEnabled = true
     var resizeEnabled = true
     var ignoredApps: Set<String> = [] // bundle ids
+    var paused = false // not saved, Heft always starts active
 
     private var tap: CFMachPort?
     private var window: AXUIElement? // window has been clicked
@@ -70,7 +71,7 @@ final class Dragger {
         case .leftMouseDown, .rightMouseDown:
             window = nil
             let modifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
-            guard isRight ? resizeEnabled : moveEnabled,
+            guard !paused, isRight ? resizeEnabled : moveEnabled,
                   event.flags.intersection(modifiers) == key,
                   let found = findWindow(at: event.location),
                   !isIgnored(found),
@@ -532,23 +533,18 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
 }
 
 // icon in the menu 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
     private let settingsWindow = SettingsWindow()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        for (index, key) in Settings.shared.keys.enumerated() {
-            let item = NSMenuItem(title: key.name, action: #selector(pickKey(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
+        let pauseItem = NSMenuItem(title: "Pause", action: #selector(togglePause(_:)), keyEquivalent: "")
+        pauseItem.target = self
+        menu.addItem(pauseItem)
         menu.addItem(settingsItem())
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        menu.delegate = self
         statusItem.menu = menu
         statusItem.button?.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: "Heft")
         NSApp.mainMenu = mainMenu()
@@ -568,12 +564,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         settingsWindow.show()
         return false
-    }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        for item in menu.items where item.action == #selector(pickKey(_:)) {
-            item.state = item.tag == Settings.shared.keyIndex ? .on : .off
-        }
     }
 
     private func settingsItem() -> NSMenuItem {
@@ -603,9 +593,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openSettings() { settingsWindow.show() }
 
-    @objc private func pickKey(_ sender: NSMenuItem) {
-        Settings.shared.keyIndex = sender.tag
-        settingsWindow.refresh()
+    @objc private func togglePause(_ sender: NSMenuItem) {
+        Dragger.shared.paused.toggle()
+        sender.title = Dragger.shared.paused ? "Resume" : "Pause"
+        statusItem.button?.appearsDisabled = Dragger.shared.paused
     }
 }
 
