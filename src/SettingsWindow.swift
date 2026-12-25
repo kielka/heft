@@ -50,7 +50,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
             Press Esc while dragging to undo.
             """)
         let hover = withInfo(hoverPopup, """
-            Hold these keys and just move the cursor, the window under it follows. Add ⇧ to resize. Great on a trackpad.
+            Hold these keys and just move the cursor, the window under it follows. Great on a trackpad.
+
+            Scroll up and down to change the height, left and right to change the width. With a mouse wheel, hold ⇧ for the width.
+
+            You can also move the cursor with ⇧ to resize the window from the nearest corner.
 
             Let go of the keys to stop, or press Esc to put the window back. Any other key also stops it, so your shortcuts keep working.
             """)

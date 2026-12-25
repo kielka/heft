@@ -16,6 +16,7 @@ final class Dragger {
     private var keyTap: CFMachPort?
     private var flagsTap: CFMachPort?
     private var moveTap: CFMachPort?
+    private var scrollTap: CFMachPort?
     private var window: AXUIElement? { didSet { updateTaps() } } // window is being held
     private var cancelled = false // Esc pressed, ignore everything until the button is up
     private var downEvent: CGEvent? // click holded
@@ -40,6 +41,8 @@ final class Dragger {
     private var hover = Hover.idle { didSet { updateTaps() } }
     private var hoverStart = CGPoint.zero
     private var canResize = false
+    private var scrolled = false // size changed by scrolling, so frameStart is only what we asked for
+    private var ownsScroll = false { didSet { updateTaps() } } // the rest of this gesture is not for the app
     private let modifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
 
     // capturing mouse
@@ -84,6 +87,9 @@ final class Dragger {
         }
         flagsTap = extraTap(.flagsChanged, hoverCallback)
         moveTap = extraTap(.mouseMoved, hoverCallback)
+        scrollTap = extraTap(.scrollWheel) { _, type, event, _ in
+            Dragger.shared.handleScroll(type, event) ? Unmanaged.passUnretained(event) : nil
+        }
         updateTaps()
     }
 
@@ -104,7 +110,11 @@ final class Dragger {
     // we listen to the keyboard and cursor only while a window is held or about to be
     private func updateTaps() {
         let hovering = hover == .armed || hover == .holding
-        for (tap, wanted) in [(keyTap, window != nil || hovering), (moveTap, hovering), (flagsTap, hoverKey != nil && !paused)] {
+        let taps = [
+            (keyTap, window != nil || hovering), (moveTap, hovering),
+            (scrollTap, hovering || ownsScroll), (flagsTap, hoverKey != nil && !paused),
+        ]
+        for (tap, wanted) in taps {
             if let tap = tap, CGEvent.tapIsEnabled(tap: tap) != wanted { CGEvent.tapEnable(tap: tap, enable: wanted) }
         }
     }
@@ -171,12 +181,13 @@ final class Dragger {
 
         case .holding:
             guard let window = window, !cancelled else { return }
-            if wantsResize != resizing && canResize {
-                // shift pressed or released on the way, continue from the current frame
+            if (wantsResize != resizing && canResize) || (scrolled && type == .mouseMoved) {
+                // shift pressed or released on the way (or scrolled), continue from the current frame
+                scrolled = false
                 queue.sync {}
                 frameStart = frame(of: window) ?? frameStart
                 mouseStart = point
-                resizing = wantsResize
+                resizing = wantsResize && canResize
                 if resizing {
                     didResize = true
                     pickEdges(at: point, in: frameStart)
@@ -188,6 +199,90 @@ final class Dragger {
         case .blocked:
             break
         }
+    }
+
+    // scrolling while the keys are pressed resizes the window from its center
+    // true if event has go deeper
+    private func handleScroll(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        if extraTapDisabled(type) { return true }
+        let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
+        let momentum = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
+        let rest = momentum != 0 || [2, 4, 8].contains(phase) // changed, ended, cancelled
+
+        // keys are up (or fingers are), but the gesture goes on: do not scroll the app with it
+        if ownsScroll && rest && (momentum != 0 || hover != .holding) {
+            if momentum == 3 { ownsScroll = false } // ended
+            return false
+        }
+        if ownsScroll && !rest { ownsScroll = false }
+        guard momentum == 0, hover == .armed || hover == .holding else { return true }
+        if cancelled && hover == .holding { return false }
+
+        let (taller, wider) = scrollAmount(event)
+        guard taller != 0 || wider != 0 else { return hover == .armed }
+
+        let point = event.location
+        if hover == .armed {
+            guard let found = findWindow(at: point), !isIgnored(found), isSettable(found, "AXSize"),
+                  let startFrame = frame(of: found) else {
+                hover = .blocked
+                return true
+            }
+            canResize = true
+            hold(found, startFrame, at: point, resize: false)
+            moved = true
+            hover = .holding
+            focus(found)
+        }
+        ownsScroll = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
+        guard let window = window, canResize else { return false }
+
+        frameStart = scaled(lastJob?.frame ?? frameStart, taller: taller, wider: wider, limit: screenSize(at: point))
+        mouseStart = point
+        didResize = true
+        scrolled = true
+        let job = Job(window: window, frame: frameStart, resize: true, edgeX: 0, edgeY: 0, centered: true)
+        lastJob = job
+        schedule(job)
+        return false
+    }
+
+    // up = taller, right = wider, also with natural scrolling
+    private func scrollAmount(_ event: CGEvent) -> (taller: CGFloat, wider: CGFloat) {
+        let vertical = CGFloat(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
+        let horizontal = CGFloat(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2))
+        let natural = NSEvent(cgEvent: event)?.isDirectionInvertedFromDevice == true
+
+        // a mouse has one wheel, so shift changes the direction
+        let isWheel = event.getIntegerValueField(.scrollWheelEventIsContinuous) == 0
+        if isWheel && event.flags.contains(.maskShift) {
+            let amount = vertical != 0 ? vertical : horizontal
+            return (0, natural ? -amount : amount)
+        }
+        // fingers never go perfectly straight, so the smaller direction counts only on a clear diagonal
+        let taller = abs(vertical) * 2 >= abs(horizontal) ? vertical : 0
+        let wider = abs(horizontal) * 2 >= abs(vertical) ? horizontal : 0
+        return natural ? (-taller, wider) : (taller, -wider)
+    }
+
+    // the center stays in place, not bigger than the screen
+    private func scaled(_ frame: CGRect, taller: CGFloat, wider: CGFloat, limit: CGSize) -> CGRect {
+        let width = scaled(frame.width, by: wider, min: 200, max: limit.width)
+        let height = scaled(frame.height, by: taller, min: 120, max: limit.height)
+        return CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height)
+    }
+
+    private func scaled(_ length: CGFloat, by amount: CGFloat, min smallest: CGFloat, max biggest: CGFloat) -> CGFloat {
+        let wanted = length * exp(max(-100, min(100, amount)) * 0.003)
+        // a window already outside of the limits does not jump
+        return amount > 0 ? max(length, min(wanted, biggest)) : min(length, max(wanted, smallest))
+    }
+
+    private func screenSize(at point: CGPoint) -> CGSize {
+        var display = CGMainDisplayID()
+        var count: UInt32 = 0
+        CGGetDisplaysWithPoint(point, 1, &display, &count)
+        return CGDisplayBounds(display).size
     }
 
     private func endHover(_ next: Hover) {
@@ -213,6 +308,7 @@ final class Dragger {
         cancelled = false
         resizing = resize
         didResize = resize
+        scrolled = false
         lastJob = nil
         if resize { pickEdges(at: point, in: startFrame) }
     }
@@ -399,6 +495,7 @@ final class Dragger {
         let resize: Bool
         let edgeX: CGFloat
         let edgeY: CGFloat
+        var centered = false // the center stays in place, not the edges
     }
 
     private let queue = DispatchQueue(label: "Heft.move", qos: .userInteractive)
@@ -428,12 +525,20 @@ final class Dragger {
             if let value = AXValueCreate(.cgSize, &wanted) {
                 AXUIElementSetAttributeValue(job.window, "AXSize" as CFString, value)
             }
+            if job.centered {
+                // apps can round the size or have a minimum
+                let actual = size(of: job.window) ?? wanted
+                origin.x = job.frame.midX - actual.width / 2
+                origin.y = job.frame.midY - actual.height / 2
+            }
             // moving right or left edge does not move window
-            if job.edgeX >= 0 && job.edgeY >= 0 { return }
+            if !job.centered && job.edgeX >= 0 && job.edgeY >= 0 { return }
             // min size case: opposite has to stay in place
-            let actual = size(of: job.window) ?? wanted
-            if job.edgeX < 0 { origin.x = job.frame.maxX - actual.width }
-            if job.edgeY < 0 { origin.y = job.frame.maxY - actual.height }
+            if job.edgeX < 0 || job.edgeY < 0 {
+                let actual = size(of: job.window) ?? wanted
+                if job.edgeX < 0 { origin.x = job.frame.maxX - actual.width }
+                if job.edgeY < 0 { origin.y = job.frame.maxY - actual.height }
+            }
         }
         if let value = AXValueCreate(.cgPoint, &origin) {
             AXUIElementSetAttributeValue(job.window, "AXPosition" as CFString, value)

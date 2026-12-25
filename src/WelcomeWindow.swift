@@ -82,7 +82,7 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         var options: [NSView] = []
         if #available(macOS 13, *) { options.append(loginBox) }
         options.append(NSStackView(views: [NSTextField(labelWithString: "Move without clicking:"), hoverPopup, InfoButton("""
-            Hold these keys and just move the cursor, the window under it follows. Add ⇧ to resize. Great on a trackpad.
+            Hold these keys and just move the cursor, the window under it follows. Scroll up, down or sideways to change its size. Great on a trackpad.
             """)]))
 
         let steps = NSStackView(views: [header, access.row([accessButton]), move.row(), resize.row(), extras.row(options)])
