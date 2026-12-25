@@ -1,0 +1,245 @@
+import AppKit
+import ServiceManagement
+
+// settings window
+final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    private let keyPopup = NSPopUpButton()
+    private let hoverPopup = NSPopUpButton()
+    private let hoverHint = NSTextField(labelWithString: "Hold the keys and move the cursor, add ⇧ to resize")
+    private let moveBox = NSButton(checkboxWithTitle: "Move windows with left drag", target: nil, action: nil)
+    private let resizeBox = NSButton(checkboxWithTitle: "Resize windows with right drag", target: nil, action: nil)
+    private let loginBox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
+    private let iconBox = NSButton(checkboxWithTitle: "Show icon in the menu bar", target: nil, action: nil)
+    private let iconHint = NSTextField(labelWithString: "Without it, open Heft again to see this window")
+    var iconChanged: () -> Void = {}
+    private let appTable = NSTableView()
+    private let addButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let removeButton = NSButton(title: "Remove", target: nil, action: nil)
+    private let accessLabel = NSTextField(labelWithString: "")
+    private let accessButton = NSButton(title: "Open System Settings…", target: nil, action: nil)
+
+    private lazy var window: NSWindow = {
+        keyPopup.addItems(withTitles: Settings.shared.keys.map { $0.name })
+        hoverPopup.addItems(withTitles: Settings.shared.hoverChoices.map { $0 == 0 ? "Off" : Settings.shared.keys[$0].name })
+        let actions: [(NSControl, Selector)] = [
+            (keyPopup, #selector(keyChanged)), (moveBox, #selector(moveChanged)),
+            (resizeBox, #selector(resizeChanged)), (loginBox, #selector(loginChanged)),
+            (iconBox, #selector(iconToggled)), (hoverPopup, #selector(hoverChanged)),
+            (accessButton, #selector(openAccessibility)), (removeButton, #selector(removeApp)),
+        ]
+        for (control, action) in actions {
+            control.target = self
+            control.action = action
+        }
+
+        let icon = withHint(iconBox, iconHint)
+        let hover = withHint(hoverPopup, hoverHint)
+
+        let access = NSStackView(views: [accessLabel, accessButton])
+        var rows: [[NSView]] = [
+            [NSTextField(labelWithString: "Modifier key:"), keyPopup],
+            [NSTextField(labelWithString: "Mouse:"), moveBox],
+            [NSGridCell.emptyContentView, resizeBox],
+            [NSTextField(labelWithString: "Without clicking:"), hover],
+            [NSTextField(labelWithString: "Ignored apps:"), appList()],
+        ]
+        let listRow = rows.count - 1
+        rows.append([NSTextField(labelWithString: "Menu bar:"), icon])
+        if #available(macOS 13, *) { rows.append([NSTextField(labelWithString: "Startup:"), loginBox]) }
+        rows.append([NSTextField(labelWithString: "Accessibility:"), access])
+
+        let grid = NSGridView(views: rows)
+        grid.rowSpacing = 12
+        grid.columnSpacing = 10
+        grid.rowAlignment = .firstBaseline
+        grid.column(at: 0).xPlacement = .trailing
+        grid.row(at: listRow).rowAlignment = .none
+        grid.row(at: listRow).yPlacement = .top
+        grid.translatesAutoresizingMaskIntoConstraints = false
+
+        let content = NSView()
+        content.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
+            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24),
+            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 32),
+            grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -32),
+        ])
+
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable],
+                              backing: .buffered, defer: false)
+        window.title = "Heft Settings"
+        window.contentView = content
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        refresh()
+        window.setContentSize(content.fittingSize)
+        window.center()
+        return window
+    }()
+
+    private func withHint(_ control: NSView, _ hint: NSTextField) -> NSView {
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [control, hint])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        return stack
+    }
+
+    private func appList() -> NSView {
+        appTable.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("app")))
+        appTable.headerView = nil
+        appTable.rowHeight = 24
+        appTable.allowsMultipleSelection = true
+        appTable.dataSource = self
+        appTable.delegate = self
+
+        let scroll = NSScrollView()
+        scroll.documentView = appTable
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        scroll.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
+
+        addButton.addItem(withTitle: "Add")
+        addButton.menu?.delegate = self
+
+        let list = NSStackView(views: [scroll, NSStackView(views: [addButton, removeButton])])
+        list.orientation = .vertical
+        list.alignment = .leading
+        return list
+    }
+
+    // running apps first, everything else can be picked from the disk
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        // the first item is the button's own title
+        while menu.items.count > 1 { menu.removeItem(at: 1) }
+        let ignored = Settings.shared.ignoredApps
+        let running = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }
+            .filter { $0.bundleIdentifier.map { !ignored.contains($0) } ?? false }
+            .sorted { ($0.localizedName ?? "").localizedCaseInsensitiveCompare($1.localizedName ?? "") == .orderedAscending }
+        for app in running {
+            let item = NSMenuItem(title: app.localizedName ?? app.bundleIdentifier!, action: #selector(addRunningApp(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = app.bundleIdentifier
+            item.image = app.icon.map(smallIcon)
+            menu.addItem(item)
+        }
+        if !running.isEmpty { menu.addItem(.separator()) }
+        let other = NSMenuItem(title: "Other…", action: #selector(addOtherApp), keyEquivalent: "")
+        other.target = self
+        menu.addItem(other)
+    }
+
+    private func smallIcon(_ image: NSImage) -> NSImage {
+        let icon = image.copy() as! NSImage
+        icon.size = NSSize(width: 16, height: 16)
+        return icon
+    }
+
+    @objc private func addRunningApp(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { ignore([id]) }
+    }
+
+    @objc private func addOtherApp() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedFileTypes = ["app"]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.beginSheetModal(for: window) { response in
+            if response == .OK { self.ignore(panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }) }
+        }
+    }
+
+    private func ignore(_ ids: [String]) {
+        for id in ids where !Settings.shared.ignoredApps.contains(id) { Settings.shared.ignoredApps.append(id) }
+        refresh()
+    }
+
+    @objc private func removeApp() {
+        let selected = appTable.selectedRowIndexes
+        Settings.shared.ignoredApps = Settings.shared.ignoredApps.enumerated()
+            .filter { !selected.contains($0.offset) }.map { $0.element }
+        appTable.deselectAll(nil)
+        refresh()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { Settings.shared.ignoredApps.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let id = Settings.shared.ignoredApps[row]
+        let label = NSTextField(labelWithString: id) // uninstalled apps show only their id
+        label.lineBreakMode = .byTruncatingTail
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return label }
+        let name = FileManager.default.displayName(atPath: url.path)
+        label.stringValue = name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+        let icon = NSImageView(image: smallIcon(NSWorkspace.shared.icon(forFile: url.path)))
+        return NSStackView(views: [icon, label])
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        removeButton.isEnabled = !appTable.selectedRowIndexes.isEmpty
+    }
+
+    func show() {
+        refresh()
+        // behave like a regular app (Dock, ⌘Tab) as long as the window is open
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func refresh() {
+        keyPopup.selectItem(at: Settings.shared.keyIndex)
+        hoverPopup.selectItem(at: Settings.shared.hoverChoices.firstIndex(of: Settings.shared.hoverIndex) ?? 0)
+        moveBox.state = Settings.shared.move ? .on : .off
+        resizeBox.state = Settings.shared.resize ? .on : .off
+        iconBox.state = Settings.shared.showIcon ? .on : .off
+        appTable.reloadData()
+        removeButton.isEnabled = !appTable.selectedRowIndexes.isEmpty
+        if #available(macOS 13, *) { loginBox.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+        let trusted = AXIsProcessTrusted()
+        accessLabel.stringValue = trusted ? "Granted" : "Not granted"
+        accessLabel.textColor = trusted ? .secondaryLabelColor : .systemRed
+        accessButton.isHidden = trusted
+    }
+
+    // the login item and permission can be changed in System Settings in the meantime
+    func windowDidBecomeKey(_ notification: Notification) { refresh() }
+
+    func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
+
+    @objc private func keyChanged() { Settings.shared.keyIndex = keyPopup.indexOfSelectedItem }
+    @objc private func hoverChanged() { Settings.shared.hoverIndex = Settings.shared.hoverChoices[hoverPopup.indexOfSelectedItem] }
+    @objc private func moveChanged() { Settings.shared.move = moveBox.state == .on }
+    @objc private func resizeChanged() { Settings.shared.resize = resizeBox.state == .on }
+
+    @objc private func iconToggled() {
+        Settings.shared.showIcon = iconBox.state == .on
+        iconChanged()
+    }
+
+    @objc private func loginChanged() {
+        guard #available(macOS 13, *) else { return }
+        let service = SMAppService.mainApp
+        do {
+            if loginBox.state == .on { try service.register() } else { try service.unregister() }
+        } catch {
+            // waiting for approval is handled below
+            if service.status != .requiresApproval { NSAlert(error: error).runModal() }
+        }
+        if loginBox.state == .on && service.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        refresh()
+    }
+
+    @objc private func openAccessibility() {
+        let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        NSWorkspace.shared.open(URL(string: url)!)
+    }
+}

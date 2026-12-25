@@ -3,17 +3,16 @@ import AppKit
 let background = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
 let foreground = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
 
-let cursor = [
-    ".......",
-    ".X.....",
-    ".XX....",
-    ".XXX...",
-    ".XXXX..",
-    ".XXXXX.",
-    ".XXXXXX",
-    ".XXXX..",
-    ".X.XX..",
-    "....XX.",
+let arrow = [
+    "XXXXX....",
+    "XXXX.....",
+    "XXX......",
+    "XX.X.....",
+    "X...X...X",
+    ".....X.XX",
+    "......XXX",
+    ".....XXXX",
+    "....XXXXX",
 ]
 
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -30,11 +29,13 @@ func save(_ size: Int, _ name: String) throws {
     ctx.setFillColor(background)
     ctx.fillPath()
 
-    // cursor 
+    // arrow, at 16 px moved by half a pixel to stay sharp
+    let left: CGFloat = size == 16 ? 4 : 3.5
+    let top: CGFloat = size == 16 ? 11 : 11.5
     ctx.setFillColor(foreground)
-    for (y, row) in cursor.enumerated() {
+    for (y, row) in arrow.enumerated() {
         for (x, char) in row.enumerated() where char == "X" {
-            ctx.fill(CGRect(x: CGFloat(5 + x) * unit, y: CGFloat(12 - y) * unit, width: unit, height: unit))
+            ctx.fill(CGRect(x: (left + CGFloat(x)) * unit, y: (top - CGFloat(y)) * unit, width: unit, height: unit))
         }
     }
 

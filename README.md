@@ -2,7 +2,7 @@
 
 Coming from KDE, I kept missing one feature on macOS: Meta + mouse. So here it is
 
-![Moving and resizing windows with Heft](demo.gif)
+![Moving and resizing windows with Heft](assets/demo.gif)
 
 - **⌘ + left drag** moves a window and brings it to the front
 - **⌘ + right drag** resizes it

@@ -72,11 +72,11 @@ fi
 
 NEW="$TMP/Heft.app"
 mkdir -p "$NEW/Contents/MacOS"
-xcrun swiftc -O -swift-version 5 Heft.swift -o "$NEW/Contents/MacOS/Heft"
+xcrun swiftc -O -wmo -swift-version 5 src/*.swift -o "$NEW/Contents/MacOS/Heft"
 
 # Ikona
 mkdir -p "$NEW/Contents/Resources"
-xcrun swift Icon.swift "$TMP/AppIcon.iconset"
+xcrun swift assets/Icon.swift "$TMP/AppIcon.iconset"
 iconutil -c icns "$TMP/AppIcon.iconset" -o "$NEW/Contents/Resources/AppIcon.icns"
 
 cat > "$NEW/Contents/Info.plist" <<EOF
