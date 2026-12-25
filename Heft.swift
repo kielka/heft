@@ -12,7 +12,15 @@ final class Dragger {
     var paused = false // not saved, Heft always starts active
 
     private var tap: CFMachPort?
-    private var window: AXUIElement? // window has been clicked
+    private var keyTap: CFMachPort?
+    private var window: AXUIElement? { // window has been clicked
+        didSet {
+            // we listen to the keyboard (Esc) only while a window is being held
+            guard let keyTap = keyTap, (oldValue == nil) != (window == nil) else { return }
+            CGEvent.tapEnable(tap: keyTap, enable: window != nil)
+        }
+    }
+    private var cancelled = false // Esc pressed, ignore everything until the button is up
     private var downEvent: CGEvent? // click holded
 
     private var mouseStart = CGPoint.zero
@@ -50,7 +58,42 @@ final class Dragger {
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        startKeyTap()
         return true
+    }
+
+    private func startKeyTap() {
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: CGEventMask(1) << CGEventMask(CGEventType.keyDown.rawValue),
+            callback: { _, type, event, _ in
+                Dragger.shared.handleKey(type, event) ? Unmanaged.passUnretained(event) : nil
+            },
+            userInfo: nil
+        ) else { return }
+        CGEvent.tapEnable(tap: tap, enable: false)
+        keyTap = tap
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0), .commonModes)
+    }
+
+    // true if event has go deeper
+    private func handleKey(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout, window != nil, let keyTap = keyTap {
+            CGEvent.tapEnable(tap: keyTap, enable: true)
+        }
+        let esc: Int64 = 53
+        guard type == .keyDown, let window = window,
+              event.getIntegerValueField(.keyboardEventKeycode) == esc else { return true }
+        if !cancelled {
+            cancelled = true
+            // put the window back where it was
+            let job = Job(window: window, frame: frameStart, resize: resizing, edgeX: edgeX, edgeY: edgeY)
+            lastJob = job
+            if moved { schedule(job) }
+        }
+        return false
     }
 
     // true if event has go deeper
@@ -82,6 +125,7 @@ final class Dragger {
             mouseStart = event.location
             downEvent = event.copy()
             moved = false
+            cancelled = false
             resizing = isRight
             lastJob = nil
             if isRight { pickEdges(at: event.location, in: startFrame) }
@@ -89,6 +133,7 @@ final class Dragger {
 
         case .leftMouseDragged, .rightMouseDragged:
             guard let window = window else { return true }
+            if cancelled { return false }
             let dx = event.location.x - mouseStart.x
             let dy = event.location.y - mouseStart.y
             if !moved && hypot(dx, dy) < 3 { return false }
@@ -118,6 +163,7 @@ final class Dragger {
                 if resizing, let job = lastJob { schedule(job) }
                 return false
             }
+            if cancelled { return false }
             // Nie było przeciągania: oddajemy zwykłe kliknięcie z klawiszem.
             downEvent?.tapPostEvent(proxy)
             return true
@@ -287,7 +333,7 @@ final class Settings {
     private let defaults = UserDefaults.standard
 
     private init() {
-        defaults.register(defaults: ["move": true, "resize": true])
+        defaults.register(defaults: ["move": true, "resize": true, "showIcon": true])
     }
 
     var keyIndex: Int {
@@ -304,6 +350,10 @@ final class Settings {
     var resize: Bool {
         get { defaults.bool(forKey: "resize") }
         set { defaults.set(newValue, forKey: "resize"); apply() }
+    }
+    var showIcon: Bool {
+        get { defaults.bool(forKey: "showIcon") }
+        set { defaults.set(newValue, forKey: "showIcon") }
     }
     // bundle ids of apps we leave alone
     var ignoredApps: [String] {
@@ -325,6 +375,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     private let moveBox = NSButton(checkboxWithTitle: "Move windows with left drag", target: nil, action: nil)
     private let resizeBox = NSButton(checkboxWithTitle: "Resize windows with right drag", target: nil, action: nil)
     private let loginBox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
+    private let iconBox = NSButton(checkboxWithTitle: "Show icon in the menu bar", target: nil, action: nil)
+    private let iconHint = NSTextField(labelWithString: "Without it, open Heft again to see this window")
+    var iconChanged: () -> Void = {}
     private let appTable = NSTableView()
     private let addButton = NSPopUpButton(frame: .zero, pullsDown: true)
     private let removeButton = NSButton(title: "Remove", target: nil, action: nil)
@@ -336,12 +389,20 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
         let actions: [(NSControl, Selector)] = [
             (keyPopup, #selector(keyChanged)), (moveBox, #selector(moveChanged)),
             (resizeBox, #selector(resizeChanged)), (loginBox, #selector(loginChanged)),
+            (iconBox, #selector(iconToggled)),
             (accessButton, #selector(openAccessibility)), (removeButton, #selector(removeApp)),
         ]
         for (control, action) in actions {
             control.target = self
             control.action = action
         }
+
+        iconHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        iconHint.textColor = .secondaryLabelColor
+        let icon = NSStackView(views: [iconBox, iconHint])
+        icon.orientation = .vertical
+        icon.alignment = .leading
+        icon.spacing = 4
 
         let access = NSStackView(views: [accessLabel, accessButton])
         var rows: [[NSView]] = [
@@ -351,6 +412,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
             [NSTextField(labelWithString: "Ignored apps:"), appList()],
         ]
         let listRow = rows.count - 1
+        rows.append([NSTextField(labelWithString: "Menu bar:"), icon])
         if #available(macOS 13, *) { rows.append([NSTextField(labelWithString: "Startup:"), loginBox]) }
         rows.append([NSTextField(labelWithString: "Accessibility:"), access])
 
@@ -493,6 +555,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
         keyPopup.selectItem(at: Settings.shared.keyIndex)
         moveBox.state = Settings.shared.move ? .on : .off
         resizeBox.state = Settings.shared.resize ? .on : .off
+        iconBox.state = Settings.shared.showIcon ? .on : .off
         appTable.reloadData()
         removeButton.isEnabled = !appTable.selectedRowIndexes.isEmpty
         if #available(macOS 13, *) { loginBox.state = SMAppService.mainApp.status == .enabled ? .on : .off }
@@ -510,6 +573,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     @objc private func keyChanged() { Settings.shared.keyIndex = keyPopup.indexOfSelectedItem }
     @objc private func moveChanged() { Settings.shared.move = moveBox.state == .on }
     @objc private func resizeChanged() { Settings.shared.resize = resizeBox.state == .on }
+
+    @objc private func iconToggled() {
+        Settings.shared.showIcon = iconBox.state == .on
+        iconChanged()
+    }
 
     @objc private func loginChanged() {
         guard #available(macOS 13, *) else { return }
@@ -533,22 +601,28 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
 }
 
 // icon in the menu 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
+    private let keyItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let pauseItem = NSMenuItem(title: "Pause", action: #selector(togglePause), keyEquivalent: "")
     private let settingsWindow = SettingsWindow()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let pauseItem = NSMenuItem(title: "Pause", action: #selector(togglePause(_:)), keyEquivalent: "")
+        menu.addItem(keyItem)
+        menu.addItem(.separator())
         pauseItem.target = self
         menu.addItem(pauseItem)
         menu.addItem(settingsItem())
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.delegate = self
         statusItem.menu = menu
         statusItem.button?.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: "Heft")
         NSApp.mainMenu = mainMenu()
         Settings.shared.apply()
+        settingsWindow.iconChanged = { [weak self] in self?.updateIcon() }
+        updateIcon()
 
         // system request for accessability priveleages
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -593,10 +667,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() { settingsWindow.show() }
 
-    @objc private func togglePause(_ sender: NSMenuItem) {
-        Dragger.shared.paused.toggle()
-        sender.title = Dragger.shared.paused ? "Resume" : "Pause"
-        statusItem.button?.appearsDisabled = Dragger.shared.paused
+    // no action = grayed out, just shows the current key
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        keyItem.title = "Modifier: " + Settings.shared.keys[Settings.shared.keyIndex].name
+    }
+
+    @objc private func togglePause() { setPaused(!Dragger.shared.paused) }
+
+    private func setPaused(_ paused: Bool) {
+        Dragger.shared.paused = paused
+        pauseItem.title = paused ? "Resume" : "Pause"
+        statusItem.button?.appearsDisabled = paused
+    }
+
+    private func updateIcon() {
+        statusItem.isVisible = Settings.shared.showIcon
+        // without the icon there is no way to resume
+        if !Settings.shared.showIcon { setPaused(false) }
     }
 }
 

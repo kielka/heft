@@ -7,6 +7,8 @@ Coming from KDE, I kept missing one feature on macOS: Meta + mouse. So here it i
 - **⌘ + left drag** moves a window and brings it to the front
 - **⌘ + right drag** resizes it
 
+Press **Esc** while dragging to put the window back.
+
 Grab the window anywhere, you don't have to aim for the title bar or edges.
 
 ## Install
@@ -25,7 +27,9 @@ To update, run `git pull` and `bash install.sh` again.
 
 ## Settings
 
-Click the window icon in the menu bar and pick **Settings…** There you can change the key, turn off moving or resizing, pick apps Heft should ignore, and make Heft start at login (macOS 13+).
+Click the window icon in the menu bar and pick **Settings…** There you can change the key, turn off moving or resizing, pick apps Heft should ignore, hide the menu bar icon, and make Heft start at login (macOS 13+).
+
+If you hide the icon, open Heft again to get back to the settings.
 
 **Pause** in the same menu turns Heft off until you resume it.
 
