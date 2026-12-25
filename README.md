@@ -11,6 +11,8 @@ Press **Esc** while dragging to put the window back.
 
 Grab the window anywhere, you don't have to aim for the title bar or edges.
 
+You can also move windows **without clicking**. Turn it on in the settings, then hold the keys (for example ⌃⌥) and just move the cursor. Add ⇧ to resize. Great on a trackpad.
+
 ## Install
 
 You need macOS 11+ and Xcode Command Line Tools (`xcode-select --install`).
@@ -38,3 +40,7 @@ If you hide the icon, open Heft again to get back to the settings.
 ```bash
 bash remove.sh
 ```
+
+## License
+
+[MIT](LICENSE)

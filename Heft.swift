@@ -9,17 +9,14 @@ final class Dragger {
     var moveEnabled = true
     var resizeEnabled = true
     var ignoredApps: Set<String> = [] // bundle ids
-    var paused = false // not saved, Heft always starts active
+    var paused = false { didSet { hoverSettingsChanged() } } // not saved, Heft always starts active
+    var hoverKey: CGEventFlags? { didSet { hoverSettingsChanged() } } // moving without clicking, nil = off
 
     private var tap: CFMachPort?
     private var keyTap: CFMachPort?
-    private var window: AXUIElement? { // window has been clicked
-        didSet {
-            // we listen to the keyboard (Esc) only while a window is being held
-            guard let keyTap = keyTap, (oldValue == nil) != (window == nil) else { return }
-            CGEvent.tapEnable(tap: keyTap, enable: window != nil)
-        }
-    }
+    private var flagsTap: CFMachPort?
+    private var moveTap: CFMachPort?
+    private var window: AXUIElement? { didSet { updateTaps() } } // window is being held
     private var cancelled = false // Esc pressed, ignore everything until the button is up
     private var downEvent: CGEvent? // click holded
 
@@ -30,6 +27,20 @@ final class Dragger {
     private var edgeX: CGFloat = 0 // -1 = left edge, 1 = right, 0 no changes
     private var edgeY: CGFloat = 0 // -1 upper edge, 1 lower, 0 no changes
     private var lastJob: Job?
+    private var originFrame = CGRect.zero // Esc goes back to this one
+    private var didResize = false
+
+    // moving without clicking
+    private enum Hover {
+        case idle // keys are not pressed
+        case armed // keys pressed, waiting for the cursor to move
+        case holding // window follows the cursor
+        case blocked // interrupted, wait until the keys are released
+    }
+    private var hover = Hover.idle { didSet { updateTaps() } }
+    private var hoverStart = CGPoint.zero
+    private var canResize = false
+    private let modifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
 
     // capturing mouse
 
@@ -58,50 +69,184 @@ final class Dragger {
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        startKeyTap()
+        startExtraTaps()
         return true
     }
 
-    private func startKeyTap() {
+    // these are turned on only when needed, see updateTaps
+    private func startExtraTaps() {
+        let hoverCallback: CGEventTapCallBack = { _, type, event, _ in
+            Dragger.shared.handleHover(type, event)
+            return Unmanaged.passUnretained(event)
+        }
+        keyTap = extraTap(.keyDown) { _, type, event, _ in
+            Dragger.shared.handleKey(type, event) ? Unmanaged.passUnretained(event) : nil
+        }
+        flagsTap = extraTap(.flagsChanged, hoverCallback)
+        moveTap = extraTap(.mouseMoved, hoverCallback)
+        updateTaps()
+    }
+
+    private func extraTap(_ type: CGEventType, _ callback: @escaping CGEventTapCallBack) -> CFMachPort? {
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: CGEventMask(1) << CGEventMask(CGEventType.keyDown.rawValue),
-            callback: { _, type, event, _ in
-                Dragger.shared.handleKey(type, event) ? Unmanaged.passUnretained(event) : nil
-            },
+            eventsOfInterest: CGEventMask(1) << CGEventMask(type.rawValue),
+            callback: callback,
             userInfo: nil
-        ) else { return }
+        ) else { return nil }
         CGEvent.tapEnable(tap: tap, enable: false)
-        keyTap = tap
         CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0), .commonModes)
+        return tap
+    }
+
+    // we listen to the keyboard and cursor only while a window is held or about to be
+    private func updateTaps() {
+        let hovering = hover == .armed || hover == .holding
+        for (tap, wanted) in [(keyTap, window != nil || hovering), (moveTap, hovering), (flagsTap, hoverKey != nil && !paused)] {
+            if let tap = tap, CGEvent.tapIsEnabled(tap: tap) != wanted { CGEvent.tapEnable(tap: tap, enable: wanted) }
+        }
+    }
+
+    // a tap that was too slow gets turned off by the system
+    private func extraTapDisabled(_ type: CGEventType) -> Bool {
+        guard type == .tapDisabledByTimeout || type == .tapDisabledByUserInput else { return false }
+        guard AXIsProcessTrusted() else { exit(0) }
+        updateTaps()
+        return true
     }
 
     // true if event has go deeper
     private func handleKey(_ type: CGEventType, _ event: CGEvent) -> Bool {
-        if type == .tapDisabledByTimeout, window != nil, let keyTap = keyTap {
-            CGEvent.tapEnable(tap: keyTap, enable: true)
-        }
+        if extraTapDisabled(type) { return true }
         let esc: Int64 = 53
-        guard type == .keyDown, let window = window,
-              event.getIntegerValueField(.keyboardEventKeycode) == esc else { return true }
+        guard let window = window, event.getIntegerValueField(.keyboardEventKeycode) == esc else {
+            // it was a keyboard shortcut, not moving
+            if hover != .idle { endHover(.blocked) }
+            return true
+        }
         if !cancelled {
             cancelled = true
             // put the window back where it was
-            let job = Job(window: window, frame: frameStart, resize: resizing, edgeX: edgeX, edgeY: edgeY)
+            let job = Job(window: window, frame: originFrame, resize: didResize, edgeX: -1, edgeY: -1)
             lastJob = job
             if moved { schedule(job) }
         }
         return false
     }
 
+    // keys pressed or released, or cursor moved while they are pressed
+    private func handleHover(_ type: CGEventType, _ event: CGEvent) {
+        if extraTapDisabled(type) { return }
+        let pressed = event.flags.intersection(modifiers)
+        guard let key = hoverKey, !paused, pressed.subtracting(.maskShift) == key else {
+            if hover != .idle { endHover(.idle) }
+            return
+        }
+        let point = event.location
+        let wantsResize = pressed.contains(.maskShift)
+
+        switch hover {
+        case .idle:
+            hoverStart = point
+            hover = window == nil ? .armed : .blocked // blocked = already dragging with the button
+
+        case .armed:
+            // small moves do not count, so the window does not jump by accident
+            guard type == .mouseMoved, hypot(point.x - hoverStart.x, point.y - hoverStart.y) >= 8 else { return }
+            guard let found = findWindow(at: point), !isIgnored(found), let startFrame = frame(of: found) else {
+                hover = .blocked
+                return
+            }
+            canResize = isSettable(found, "AXSize")
+            guard canResize || !wantsResize else {
+                hover = .blocked
+                return
+            }
+            hold(found, startFrame, at: point, resize: wantsResize)
+            moved = true
+            hover = .holding
+            if !resizing { focus(found) }
+
+        case .holding:
+            guard let window = window, !cancelled else { return }
+            if wantsResize != resizing && canResize {
+                // shift pressed or released on the way, continue from the current frame
+                queue.sync {}
+                frameStart = frame(of: window) ?? frameStart
+                mouseStart = point
+                resizing = wantsResize
+                if resizing {
+                    didResize = true
+                    pickEdges(at: point, in: frameStart)
+                } else {
+                    focus(window)
+                }
+            } else if type == .mouseMoved {
+                update(window, to: point)
+            }
+
+        case .blocked:
+            break
+        }
+    }
+
+    private func endHover(_ next: Hover) {
+        if hover == .holding {
+            if didResize, let job = lastJob { schedule(job) }
+            window = nil
+        }
+        hover = next
+    }
+
+    private func hoverSettingsChanged() {
+        if hover != .idle { endHover(.idle) }
+        updateTaps()
+    }
+
+    private func hold(_ found: AXUIElement, _ startFrame: CGRect, at point: CGPoint, resize: Bool) {
+        window = found
+        frameStart = startFrame
+        originFrame = startFrame
+        mouseStart = point
+        moved = false
+        cancelled = false
+        resizing = resize
+        didResize = resize
+        lastJob = nil
+        if resize { pickEdges(at: point, in: startFrame) }
+    }
+
+    // moves or resizes the held window
+    private func update(_ window: AXUIElement, to point: CGPoint) {
+        let dx = point.x - mouseStart.x
+        let dy = point.y - mouseStart.y
+        var frame = frameStart
+        if resizing {
+            frame.size.width = stretched(frameStart.width, by: dx, edge: edgeX)
+            frame.size.height = stretched(frameStart.height, by: dy, edge: edgeY)
+            if edgeX < 0 { frame.origin.x = frameStart.maxX - frame.width }
+            if edgeY < 0 { frame.origin.y = frameStart.maxY - frame.height }
+        } else {
+            frame.origin.x += dx
+            frame.origin.y += dy
+        }
+        let job = Job(window: window, frame: frame, resize: resizing, edgeX: edgeX, edgeY: edgeY)
+        lastJob = job
+        schedule(job)
+    }
+
     // true if event has go deeper
     private func handle(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent) -> Bool {
         let isRight = type == .rightMouseDown || type == .rightMouseDragged || type == .rightMouseUp
 
+        // a click takes over from moving without clicking
+        if hover != .idle && (type == .leftMouseDown || type == .rightMouseDown) { endHover(.blocked) }
+
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if hover != .idle { endHover(.blocked) }
             window = nil
             // once permissions are revoked, an active tap can block clicks, so we quit
             guard AXIsProcessTrusted() else { exit(0) }
@@ -113,22 +258,14 @@ final class Dragger {
 
         case .leftMouseDown, .rightMouseDown:
             window = nil
-            let modifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
             guard !paused, isRight ? resizeEnabled : moveEnabled,
                   event.flags.intersection(modifiers) == key,
                   let found = findWindow(at: event.location),
                   !isIgnored(found),
                   let startFrame = frame(of: found),
                   !isRight || isSettable(found, "AXSize") else { return true }
-            window = found
-            frameStart = startFrame
-            mouseStart = event.location
+            hold(found, startFrame, at: event.location, resize: isRight)
             downEvent = event.copy()
-            moved = false
-            cancelled = false
-            resizing = isRight
-            lastJob = nil
-            if isRight { pickEdges(at: event.location, in: startFrame) }
             return false
 
         case .leftMouseDragged, .rightMouseDragged:
@@ -139,20 +276,7 @@ final class Dragger {
             if !moved && hypot(dx, dy) < 3 { return false }
             if !moved && !resizing { focus(window) }
             moved = true
-
-            var frame = frameStart
-            if resizing {
-                frame.size.width = stretched(frameStart.width, by: dx, edge: edgeX)
-                frame.size.height = stretched(frameStart.height, by: dy, edge: edgeY)
-                if edgeX < 0 { frame.origin.x = frameStart.maxX - frame.width }
-                if edgeY < 0 { frame.origin.y = frameStart.maxY - frame.height }
-            } else {
-                frame.origin.x += dx
-                frame.origin.y += dy
-            }
-            let job = Job(window: window, frame: frame, resize: resizing, edgeX: edgeX, edgeY: edgeY)
-            lastJob = job
-            schedule(job)
+            update(window, to: event.location)
             return false
 
         case .leftMouseUp, .rightMouseUp:
@@ -343,6 +467,16 @@ final class Settings {
         }
         set { defaults.set(newValue, forKey: "key"); apply() }
     }
+    // moving without clicking: 0 = off, otherwise index in keys
+    // single keys are not allowed, windows would run away on every shortcut
+    let hoverChoices = [0, 3, 4, 5]
+    var hoverIndex: Int {
+        get {
+            let saved = defaults.integer(forKey: "hoverKey")
+            return hoverChoices.contains(saved) ? saved : 0
+        }
+        set { defaults.set(newValue, forKey: "hoverKey"); apply() }
+    }
     var move: Bool {
         get { defaults.bool(forKey: "move") }
         set { defaults.set(newValue, forKey: "move"); apply() }
@@ -363,6 +497,7 @@ final class Settings {
 
     func apply() {
         Dragger.shared.key = keys[keyIndex].flag
+        Dragger.shared.hoverKey = hoverIndex == 0 ? nil : keys[hoverIndex].flag
         Dragger.shared.moveEnabled = move
         Dragger.shared.resizeEnabled = resize
         Dragger.shared.ignoredApps = Set(ignoredApps)
@@ -372,6 +507,8 @@ final class Settings {
 // settings window
 final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let keyPopup = NSPopUpButton()
+    private let hoverPopup = NSPopUpButton()
+    private let hoverHint = NSTextField(labelWithString: "Hold the keys and move the cursor, add ⇧ to resize")
     private let moveBox = NSButton(checkboxWithTitle: "Move windows with left drag", target: nil, action: nil)
     private let resizeBox = NSButton(checkboxWithTitle: "Resize windows with right drag", target: nil, action: nil)
     private let loginBox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
@@ -386,10 +523,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
 
     private lazy var window: NSWindow = {
         keyPopup.addItems(withTitles: Settings.shared.keys.map { $0.name })
+        hoverPopup.addItems(withTitles: Settings.shared.hoverChoices.map { $0 == 0 ? "Off" : Settings.shared.keys[$0].name })
         let actions: [(NSControl, Selector)] = [
             (keyPopup, #selector(keyChanged)), (moveBox, #selector(moveChanged)),
             (resizeBox, #selector(resizeChanged)), (loginBox, #selector(loginChanged)),
-            (iconBox, #selector(iconToggled)),
+            (iconBox, #selector(iconToggled)), (hoverPopup, #selector(hoverChanged)),
             (accessButton, #selector(openAccessibility)), (removeButton, #selector(removeApp)),
         ]
         for (control, action) in actions {
@@ -397,18 +535,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
             control.action = action
         }
 
-        iconHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        iconHint.textColor = .secondaryLabelColor
-        let icon = NSStackView(views: [iconBox, iconHint])
-        icon.orientation = .vertical
-        icon.alignment = .leading
-        icon.spacing = 4
+        let icon = withHint(iconBox, iconHint)
+        let hover = withHint(hoverPopup, hoverHint)
 
         let access = NSStackView(views: [accessLabel, accessButton])
         var rows: [[NSView]] = [
             [NSTextField(labelWithString: "Modifier key:"), keyPopup],
             [NSTextField(labelWithString: "Mouse:"), moveBox],
             [NSGridCell.emptyContentView, resizeBox],
+            [NSTextField(labelWithString: "Without clicking:"), hover],
             [NSTextField(labelWithString: "Ignored apps:"), appList()],
         ]
         let listRow = rows.count - 1
@@ -445,6 +580,16 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
         window.center()
         return window
     }()
+
+    private func withHint(_ control: NSView, _ hint: NSTextField) -> NSView {
+        hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        hint.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [control, hint])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        return stack
+    }
 
     private func appList() -> NSView {
         appTable.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("app")))
@@ -553,6 +698,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
 
     func refresh() {
         keyPopup.selectItem(at: Settings.shared.keyIndex)
+        hoverPopup.selectItem(at: Settings.shared.hoverChoices.firstIndex(of: Settings.shared.hoverIndex) ?? 0)
         moveBox.state = Settings.shared.move ? .on : .off
         resizeBox.state = Settings.shared.resize ? .on : .off
         iconBox.state = Settings.shared.showIcon ? .on : .off
@@ -571,6 +717,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
 
     @objc private func keyChanged() { Settings.shared.keyIndex = keyPopup.indexOfSelectedItem }
+    @objc private func hoverChanged() { Settings.shared.hoverIndex = Settings.shared.hoverChoices[hoverPopup.indexOfSelectedItem] }
     @objc private func moveChanged() { Settings.shared.move = moveBox.state == .on }
     @objc private func resizeChanged() { Settings.shared.resize = resizeBox.state == .on }
 
