@@ -1,5 +1,5 @@
 import AppKit
-import ServiceManagement
+import UniformTypeIdentifiers
 
 // settings window
 final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableViewDataSource, NSTableViewDelegate {
@@ -11,6 +11,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     private let iconBox = NSButton(checkboxWithTitle: "Show icon in the menu bar", target: nil, action: nil)
     private let iconHint = NSTextField(labelWithString: "Without it, open Heft again to see this window")
     var iconChanged: () -> Void = {}
+    var showWelcome: () -> Void = {}
+    private let welcomeButton = NSButton(title: "Show Welcome Guide", target: nil, action: nil)
     private let appTable = NSTableView()
     private let addButton = NSPopUpButton(frame: .zero, pullsDown: true)
     private let removeButton = NSButton(title: "Remove", target: nil, action: nil)
@@ -25,6 +27,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
             (resizeBox, #selector(resizeChanged)), (loginBox, #selector(loginChanged)),
             (iconBox, #selector(iconToggled)), (hoverPopup, #selector(hoverChanged)),
             (accessButton, #selector(openAccessibility)), (removeButton, #selector(removeApp)),
+            (welcomeButton, #selector(welcomeClicked)),
         ]
         for (control, action) in actions {
             control.target = self
@@ -78,6 +81,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
         rows.append([NSTextField(labelWithString: "Menu bar:"), icon])
         if #available(macOS 13, *) { rows.append([NSTextField(labelWithString: "Startup:"), login]) }
         rows.append([NSTextField(labelWithString: "Accessibility:"), access])
+        rows.append([NSTextField(labelWithString: "Help:"), welcomeButton])
 
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 12
@@ -176,7 +180,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     @objc private func addOtherApp() {
         let panel = NSOpenPanel()
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedFileTypes = ["app"]
+        panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
         panel.beginSheetModal(for: window) { response in
@@ -217,7 +221,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     func show() {
         refresh()
         // behave like a regular app (Dock, ⌘Tab) as long as the window is open
-        NSApp.setActivationPolicy(.regular)
+        NSApp.showInDock()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -230,7 +234,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
         iconBox.state = Settings.shared.showIcon ? .on : .off
         appTable.reloadData()
         removeButton.isEnabled = !appTable.selectedRowIndexes.isEmpty
-        if #available(macOS 13, *) { loginBox.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+        loginBox.state = Settings.shared.launchAtLogin ? .on : .off
         let trusted = AXIsProcessTrusted()
         accessLabel.stringValue = trusted ? "Granted" : "Not granted"
         accessLabel.textColor = trusted ? .secondaryLabelColor : .systemRed
@@ -240,8 +244,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     // the login item and permission can be changed in System Settings in the meantime
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
 
-    func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
+    func windowWillClose(_ notification: Notification) { NSApp.hideFromDock(closing: window) }
 
+    @objc private func welcomeClicked() { showWelcome() }
     @objc private func keyChanged() { Settings.shared.keyIndex = keyPopup.indexOfSelectedItem }
     @objc private func hoverChanged() { Settings.shared.hoverIndex = Settings.shared.hoverChoices[hoverPopup.indexOfSelectedItem] }
     @objc private func moveChanged() { Settings.shared.move = moveBox.state == .on }
@@ -253,22 +258,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     }
 
     @objc private func loginChanged() {
-        guard #available(macOS 13, *) else { return }
-        let service = SMAppService.mainApp
-        do {
-            if loginBox.state == .on { try service.register() } else { try service.unregister() }
-        } catch {
-            // waiting for approval is handled below
-            if service.status != .requiresApproval { NSAlert(error: error).runModal() }
-        }
-        if loginBox.state == .on && service.status == .requiresApproval {
-            SMAppService.openSystemSettingsLoginItems()
-        }
+        Settings.shared.launchAtLogin = loginBox.state == .on
         refresh()
     }
 
     @objc private func openAccessibility() {
-        let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-        NSWorkspace.shared.open(URL(string: url)!)
+        Settings.openAccessibility()
     }
 }

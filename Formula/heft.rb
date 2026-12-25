@@ -1,7 +1,7 @@
 class Heft < Formula
   desc "Move and resize windows by dragging them anywhere with a modifier key"
   homepage "https://github.com/kielka/heft"
-  url "https://github.com/kielka/heft.git", tag: "v1.1.0"
+  url "https://github.com/kielka/heft.git", tag: "v1.2.0"
   license "MIT"
   head "https://github.com/kielka/heft.git", branch: "main"
 

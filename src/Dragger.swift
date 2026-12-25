@@ -9,6 +9,7 @@ final class Dragger {
     var resizeEnabled = true
     var ignoredApps: Set<String> = [] // bundle ids
     var paused = false { didSet { hoverSettingsChanged() } } // not saved, Heft always starts active
+    var dragged: (_ resized: Bool) -> Void = { _ in } // called after every finished drag
     var hoverKey: CGEventFlags? { didSet { hoverSettingsChanged() } } // moving without clicking, nil = off
 
     private var tap: CFMachPort?
@@ -166,7 +167,7 @@ final class Dragger {
             hold(found, startFrame, at: point, resize: wantsResize)
             moved = true
             hover = .holding
-            if !resizing { focus(found) }
+            focus(found)
 
         case .holding:
             guard let window = window, !cancelled else { return }
@@ -179,8 +180,6 @@ final class Dragger {
                 if resizing {
                     didResize = true
                     pickEdges(at: point, in: frameStart)
-                } else {
-                    focus(window)
                 }
             } else if type == .mouseMoved {
                 update(window, to: point)
@@ -195,6 +194,7 @@ final class Dragger {
         if hover == .holding {
             if didResize, let job = lastJob { schedule(job) }
             window = nil
+            if !cancelled { dragged(didResize) }
         }
         hover = next
     }
@@ -273,7 +273,7 @@ final class Dragger {
             let dx = event.location.x - mouseStart.x
             let dy = event.location.y - mouseStart.y
             if !moved && hypot(dx, dy) < 3 { return false }
-            if !moved && !resizing { focus(window) }
+            if !moved { focus(window) }
             moved = true
             update(window, to: event.location)
             return false
@@ -284,6 +284,7 @@ final class Dragger {
             if moved {
                 // changing size with delay: so we even up window at the end 
                 if resizing, let job = lastJob { schedule(job) }
+                if !cancelled { dragged(resizing) }
                 return false
             }
             if cancelled { return false }

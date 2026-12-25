@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 
 // everything the user can change, saved between launches
 final class Settings {
@@ -48,10 +49,38 @@ final class Settings {
         get { defaults.bool(forKey: "showIcon") }
         set { defaults.set(newValue, forKey: "showIcon") }
     }
+    // welcome window has been seen
+    var welcomed: Bool {
+        get { defaults.bool(forKey: "welcomed") }
+        set { defaults.set(newValue, forKey: "welcomed") }
+    }
+    // kept by the system, not by us. Does nothing before macOS 13
+    var launchAtLogin: Bool {
+        get {
+            guard #available(macOS 13, *) else { return false }
+            return SMAppService.mainApp.status == .enabled
+        }
+        set {
+            guard #available(macOS 13, *) else { return }
+            let service = SMAppService.mainApp
+            do {
+                if newValue { try service.register() } else { try service.unregister() }
+            } catch {
+                // waiting for approval is handled below
+                if service.status != .requiresApproval { NSAlert(error: error).runModal() }
+            }
+            if newValue && service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        }
+    }
     // bundle ids of apps we leave alone
     var ignoredApps: [String] {
         get { defaults.stringArray(forKey: "ignoredApps") ?? [] }
         set { defaults.set(newValue, forKey: "ignoredApps"); apply() }
+    }
+
+    static func openAccessibility() {
+        let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        NSWorkspace.shared.open(URL(string: url)!)
     }
 
     func apply() {
