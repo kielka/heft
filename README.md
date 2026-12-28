@@ -24,6 +24,10 @@ Works great on a MacBook, you don't even have to click. Turn on **Without clicki
 
 You can also add ⇧ and move the cursor to resize from the nearest corner.
 
+## With the numpad
+
+Pick the keys for **Numpad** in the settings, hold them and press a number to move the active window: **8** up, **2** down, **4** left, **6** right, **7 9 1 3** diagonally. One press is a small step, hold the number to keep moving.
+
 ## Install
 
 You need macOS 11+ and Xcode Command Line Tools (`xcode-select --install`).

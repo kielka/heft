@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let keyPopup = NSPopUpButton()
     private let hoverPopup = NSPopUpButton()
+    private let numpadPopup = NSPopUpButton()
     private let moveBox = NSButton(checkboxWithTitle: "Move windows with left drag", target: nil, action: nil)
     private let resizeBox = NSButton(checkboxWithTitle: "Resize windows with right drag", target: nil, action: nil)
     private let loginBox = NSButton(checkboxWithTitle: "Launch at login", target: nil, action: nil)
@@ -21,11 +22,14 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
 
     private lazy var window: NSWindow = {
         keyPopup.addItems(withTitles: Settings.shared.keys.map { $0.name })
-        hoverPopup.addItems(withTitles: Settings.shared.hoverChoices.map { $0 == 0 ? "Off" : Settings.shared.keys[$0].name })
+        for popup in [hoverPopup, numpadPopup] {
+            popup.addItems(withTitles: Settings.shared.hoverChoices.map { $0 == 0 ? "Off" : Settings.shared.keys[$0].name })
+        }
         let actions: [(NSControl, Selector)] = [
             (keyPopup, #selector(keyChanged)), (moveBox, #selector(moveChanged)),
             (resizeBox, #selector(resizeChanged)), (loginBox, #selector(loginChanged)),
             (iconBox, #selector(iconToggled)), (hoverPopup, #selector(hoverChanged)),
+            (numpadPopup, #selector(numpadChanged)),
             (accessButton, #selector(openAccessibility)), (removeButton, #selector(removeApp)),
             (welcomeButton, #selector(welcomeClicked)),
         ]
@@ -58,6 +62,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
 
             Let go of the keys to stop, or press Esc to put the window back. Any other key also stops it, so your shortcuts keep working.
             """)
+        let numpad = withInfo(numpadPopup, """
+            Hold these keys and press a number on the numpad to move the active window. 8 is up, 2 is down, 4 is left, 6 is right, and 7, 9, 1, 3 go diagonally.
+
+            One press is a small step. Hold the number to keep moving, it speeds up.
+
+            Only for keyboards with a numpad, the numbers above the letters don't count.
+            """)
         let icon = NSStackView(views: [withInfo(iconBox, """
             The icon gives you quick access to Pause and Settings.
 
@@ -79,6 +90,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
             [NSTextField(labelWithString: "Mouse:"), move],
             [NSGridCell.emptyContentView, resize],
             [NSTextField(labelWithString: "Without clicking:"), hover],
+            [NSTextField(labelWithString: "Numpad:"), numpad],
             [NSTextField(labelWithString: "Ignored apps:"), appList()],
         ]
         let listRow = rows.count - 1
@@ -233,6 +245,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     func refresh() {
         keyPopup.selectItem(at: Settings.shared.keyIndex)
         hoverPopup.selectItem(at: Settings.shared.hoverChoices.firstIndex(of: Settings.shared.hoverIndex) ?? 0)
+        numpadPopup.selectItem(at: Settings.shared.hoverChoices.firstIndex(of: Settings.shared.numpadIndex) ?? 0)
         moveBox.state = Settings.shared.move ? .on : .off
         resizeBox.state = Settings.shared.resize ? .on : .off
         iconBox.state = Settings.shared.showIcon ? .on : .off
@@ -253,6 +266,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSMenuDelegate, NSTableV
     @objc private func welcomeClicked() { showWelcome() }
     @objc private func keyChanged() { Settings.shared.keyIndex = keyPopup.indexOfSelectedItem }
     @objc private func hoverChanged() { Settings.shared.hoverIndex = Settings.shared.hoverChoices[hoverPopup.indexOfSelectedItem] }
+    @objc private func numpadChanged() { Settings.shared.numpadIndex = Settings.shared.hoverChoices[numpadPopup.indexOfSelectedItem] }
     @objc private func moveChanged() { Settings.shared.move = moveBox.state == .on }
     @objc private func resizeChanged() { Settings.shared.resize = resizeBox.state == .on }
 

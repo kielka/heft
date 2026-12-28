@@ -8,15 +8,17 @@ final class Dragger {
     var moveEnabled = true
     var resizeEnabled = true
     var ignoredApps: Set<String> = [] // bundle ids
-    var paused = false { didSet { hoverSettingsChanged() } } // not saved, Heft always starts active
+    var paused = false { didSet { hoverSettingsChanged(); numpad.reset() } } // not saved, Heft always starts active
     var dragged: (_ resized: Bool, _ withoutClicking: Bool) -> Void = { _, _ in } // called after every finished drag
     var hoverKey: CGEventFlags? { didSet { hoverSettingsChanged() } } // moving without clicking, nil = off
+    let numpad = Numpad()
 
     private var tap: CFMachPort?
     private var keyTap: CFMachPort?
     private var flagsTap: CFMachPort?
     private var moveTap: CFMachPort?
     private var scrollTap: CFMachPort?
+    private var numpadTap: CFMachPort?
     private var window: AXUIElement? { didSet { updateTaps() } } // window is being held
     private var cancelled = false // Esc pressed, ignore everything until the button is up
     private var downEvent: CGEvent? // click holded
@@ -80,25 +82,34 @@ final class Dragger {
     private func startExtraTaps() {
         let hoverCallback: CGEventTapCallBack = { _, type, event, _ in
             Dragger.shared.handleHover(type, event)
+            if type == .flagsChanged { Dragger.shared.handleNumpadModifiers(event) }
             return Unmanaged.passUnretained(event)
         }
-        keyTap = extraTap(.keyDown) { _, type, event, _ in
+        keyTap = extraTap([.keyDown]) { _, type, event, _ in
             Dragger.shared.handleKey(type, event) ? Unmanaged.passUnretained(event) : nil
         }
-        flagsTap = extraTap(.flagsChanged, hoverCallback)
-        moveTap = extraTap(.mouseMoved, hoverCallback)
-        scrollTap = extraTap(.scrollWheel) { _, type, event, _ in
+        flagsTap = extraTap([.flagsChanged], hoverCallback)
+        moveTap = extraTap([.mouseMoved], hoverCallback)
+        scrollTap = extraTap([.scrollWheel]) { _, type, event, _ in
             Dragger.shared.handleScroll(type, event) ? Unmanaged.passUnretained(event) : nil
+        }
+        numpadTap = extraTap([.keyDown, .keyUp]) { _, type, event, _ in
+            Dragger.shared.handleNumpad(type, event) ? Unmanaged.passUnretained(event) : nil
+        }
+        numpad.tapNeeded = { [weak self] in self?.updateTaps() }
+        numpad.findWindow = { [weak self] in self?.activeWindow() }
+        numpad.move = { [weak self] window, frame in
+            self?.schedule(Job(window: window, frame: frame, resize: false, edgeX: 0, edgeY: 0))
         }
         updateTaps()
     }
 
-    private func extraTap(_ type: CGEventType, _ callback: @escaping CGEventTapCallBack) -> CFMachPort? {
+    private func extraTap(_ types: [CGEventType], _ callback: @escaping CGEventTapCallBack) -> CFMachPort? {
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: CGEventMask(1) << CGEventMask(type.rawValue),
+            eventsOfInterest: types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) },
             callback: callback,
             userInfo: nil
         ) else { return nil }
@@ -112,7 +123,8 @@ final class Dragger {
         let hovering = hover == .armed || hover == .holding
         let taps = [
             (keyTap, window != nil || hovering), (moveTap, hovering),
-            (scrollTap, hovering || ownsScroll), (flagsTap, hoverKey != nil && !paused),
+            (scrollTap, hovering || ownsScroll), (flagsTap, (hoverKey != nil || numpad.key != nil) && !paused),
+            (numpadTap, numpad.needsTap),
         ]
         for (tap, wanted) in taps {
             if let tap = tap, CGEvent.tapIsEnabled(tap: tap) != wanted { CGEvent.tapEnable(tap: tap, enable: wanted) }
@@ -144,6 +156,30 @@ final class Dragger {
             if moved { schedule(job) }
         }
         return false
+    }
+
+    private func handleNumpadModifiers(_ event: CGEvent) {
+        if !paused { numpad.modifiersChanged(event.flags.intersection(modifiers)) }
+    }
+
+    // true if event has go deeper
+    private func handleNumpad(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { numpad.reset() }
+        if extraTapDisabled(type) { return true }
+        return numpad.handle(type, event)
+    }
+
+    // the one that would get the typed text, nil if we should not touch it
+    private func activeWindow() -> (AXUIElement, CGRect)? {
+        guard window == nil || hover == .holding, // not while dragging with the button
+              let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        guard let found = elementAttribute(element, "AXFocusedWindow") ?? elementAttribute(element, "AXMainWindow"),
+              movable(found) != nil, !isIgnored(found) else { return nil }
+        // both can use the same modifier keys, the cursor should not move a window now
+        if hover != .idle { endHover(.blocked) }
+        queue.sync {} // the previous step could still be on its way
+        return frame(of: found).map { (found, $0) }
     }
 
     // keys pressed or released, or cursor moved while they are pressed
@@ -300,6 +336,7 @@ final class Dragger {
     }
 
     private func hold(_ found: AXUIElement, _ startFrame: CGRect, at point: CGPoint, resize: Bool) {
+        numpad.stop()
         window = found
         frameStart = startFrame
         originFrame = startFrame

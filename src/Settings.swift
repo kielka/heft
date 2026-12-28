@@ -37,6 +37,14 @@ final class Settings {
         }
         set { defaults.set(newValue, forKey: "hoverKey"); apply() }
     }
+    // moving with the numpad, same choices
+    var numpadIndex: Int {
+        get {
+            let saved = defaults.integer(forKey: "numpadKey")
+            return hoverChoices.contains(saved) ? saved : 0
+        }
+        set { defaults.set(newValue, forKey: "numpadKey"); apply() }
+    }
     var move: Bool {
         get { defaults.bool(forKey: "move") }
         set { defaults.set(newValue, forKey: "move"); apply() }
@@ -86,6 +94,7 @@ final class Settings {
     func apply() {
         Dragger.shared.key = keys[keyIndex].flag
         Dragger.shared.hoverKey = hoverIndex == 0 ? nil : keys[hoverIndex].flag
+        Dragger.shared.numpad.key = numpadIndex == 0 ? nil : keys[numpadIndex].flag
         Dragger.shared.moveEnabled = move
         Dragger.shared.resizeEnabled = resize
         Dragger.shared.ignoredApps = Set(ignoredApps)
